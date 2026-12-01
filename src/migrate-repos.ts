@@ -5,7 +5,7 @@ import { fetchPluginInfo, formatRepoDescription } from "./wp-api.ts";
 const DEFAULT_EXCLUDED_REPOS = new Set([
   "mirror-orchestrator",
   ".github",
-  "insights",
+  ".insights",
 ]);
 
 interface MigrationStats {

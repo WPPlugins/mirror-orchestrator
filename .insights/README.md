@@ -1,7 +1,7 @@
 # WPPlugins Insights
 
 Standalone organization-wide analytics collector and dashboard designed to live
-in **`WPPlugins/insights`**.
+in **`WPPlugins/.insights`**.
 
 ## Why a Separate Repo & Token?
 
@@ -16,20 +16,21 @@ read-only GitHub App (or fine-grained PAT)** gives it:
    GitHub's 14-day window while reducing API calls by **7×–10×**.
 3. **Clean git history** separate from `mirror-orchestrator`'s cursor commits.
 
-## Setup in `WPPlugins/insights`
+## Setup in `WPPlugins/.insights`
 
-1. Create an empty repository **`WPPlugins/insights`** and push the contents of
-   this `insights/` directory to its `main` branch.
+1. Create an empty repository **`WPPlugins/.insights`** (dot-prefixed so it
+   never collides with any WordPress.org plugin slug like `insights`) and push
+   the contents of this `.insights/` directory to its `main` branch.
 2. Create a dedicated read-only GitHub App on the `WPPlugins` org (recommended
    for its own rate-limit pool):
    - **Repository permissions:** `Administration: Read-only` (required for
      `/traffic/*` endpoints) and `Metadata: Read-only`.
    - Install it on **All repositories** in `WPPlugins`.
-3. Add repository secrets on `WPPlugins/insights`:
+3. Add repository secrets on `WPPlugins/.insights`:
    - `INSIGHTS_APP_ID` & `INSIGHTS_APP_PRIVATE_KEY` (or a fine-grained PAT in
      `INSIGHTS_TOKEN`).
    - Optionally `TARGET_ORG` (defaults to `WPPlugins`).
-4. Enable **GitHub Pages** on `WPPlugins/insights` (Deploy from branch `main`,
+4. Enable **GitHub Pages** on `WPPlugins/.insights` (Deploy from branch `main`,
    `/ (root)`) to view `index.html`, or read the auto-updated `REPORT.md`.
 
 ## Commands

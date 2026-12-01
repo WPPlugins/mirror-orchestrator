@@ -65,7 +65,7 @@ interface RepoInsightRecord {
   last_traffic_sync_at: string | null;
 }
 
-const EXCLUDED_REPOS = new Set(["mirror-orchestrator", ".github", "insights"]);
+const EXCLUDED_REPOS = new Set(["mirror-orchestrator", ".github", ".insights"]);
 
 function parseFlags(args: string[]): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
