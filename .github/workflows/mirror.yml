@@ -2,8 +2,8 @@ name: Mirror WordPress.org Plugins
 
 on:
   schedule:
-    # Off-peak minutes avoid GitHub Actions :00/:15/:30/:45 thundering-herd drops.
-    - cron: "7,22,37,52 * * * *"
+    # Off-peak minute every 2 hours avoids GitHub Actions :00/:15/:30/:45 thundering-herd drops.
+    - cron: "17 */2 * * *"
   workflow_dispatch:
     inputs:
       slugs:
@@ -14,17 +14,17 @@ on:
       backfill_limit:
         description: "Max backfill slugs to include per run"
         required: false
-        default: "25"
+        default: "100"
         type: string
       max_slugs:
         description: "Max total slugs to sync per run (0 = unlimited)"
         required: false
-        default: "50"
+        default: "200"
         type: string
       max_tags:
         description: "Max missing SVN tags to export per plugin per run (0 = unlimited)"
         required: false
-        default: "25"
+        default: "50"
         type: string
       dry_run:
         description: "Run in read-only dry-run mode without mutating GitHub or state/"
@@ -66,7 +66,7 @@ jobs:
       - name: Run discovery
         id: run_discover
         run: |
-          ARGS="--backfill-limit ${{ github.event.inputs.backfill_limit || '25' }} --max-slugs ${{ github.event.inputs.max_slugs || '50' }}"
+          ARGS="--backfill-limit ${{ github.event.inputs.backfill_limit || '100' }} --max-slugs ${{ github.event.inputs.max_slugs || '200' }}"
           if [ -n "${{ github.event.inputs.slugs }}" ]; then
             ARGS="$ARGS --slugs ${{ github.event.inputs.slugs }}"
           fi
@@ -85,7 +85,7 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     strategy:
-      max-parallel: 6
+      max-parallel: 8
       fail-fast: false
       matrix:
         shard: ${{ fromJson(needs.discover.outputs.shards) }}
@@ -100,7 +100,7 @@ jobs:
           TARGET_ORG: ${{ secrets.TARGET_ORG || 'WPPlugins' }}
           SHARD_SLUGS: ${{ toJson(matrix.shard) }}
         run: |
-          ARGS="--max-tags ${{ github.event.inputs.max_tags || '25' }}"
+          ARGS="--max-tags ${{ github.event.inputs.max_tags || '50' }}"
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS="$ARGS --dry-run"
           fi
@@ -131,7 +131,7 @@ jobs:
           HAS_SLUGS: ${{ needs.discover.outputs.has_slugs }}
           SYNC_RESULT: ${{ needs.sync.result }}
           MANUAL_SLUGS: ${{ github.event.inputs.slugs }}
-          BACKFILL_LIMIT: ${{ github.event.inputs.backfill_limit || '25' }}
+          SCHEDULED_SLUGS: ${{ needs.discover.outputs.slugs }}
         run: |
           git pull --rebase origin main
           deno eval '
@@ -150,15 +150,17 @@ jobs:
               console.log(`Sync job did not succeed (result=${syncResult}); keeping last_global_rev unchanged.`);
             }
 
-            // Advance backfill queue whenever sync ran to completion (even if individual slugs failed)
-            // so a single bad plugin never wedges the entire queue.
+            // Remove only the slugs actually scheduled in this run from the backfill queue
+            // so a max_slugs cap never silently drops un-synced backfill candidates.
             const manualSlugs = (Deno.env.get("MANUAL_SLUGS") || "").trim();
-            const backfillLimit = Number(Deno.env.get("BACKFILL_LIMIT") || 0);
-            if (!manualSlugs && backfillLimit > 0 && (syncResult === "success" || syncResult === "failure")) {
+            const scheduledList = JSON.parse(Deno.env.get("SCHEDULED_SLUGS") || "[]");
+            if (!manualSlugs && Array.isArray(scheduledList) && scheduledList.length > 0 && (syncResult === "success" || syncResult === "failure")) {
               const qPath = "state/backfill-queue.json";
               const queue = JSON.parse(await Deno.readTextFile(qPath));
               if (Array.isArray(queue) && queue.length > 0) {
-                await Deno.writeTextFile(qPath, JSON.stringify(queue.slice(backfillLimit), null, 2) + "\n");
+                const synced = new Set(scheduledList.map((s) => String(s).trim().toLowerCase()));
+                const remaining = queue.filter((s) => !synced.has(String(s).trim().toLowerCase()));
+                await Deno.writeTextFile(qPath, JSON.stringify(remaining, null, 2) + "\n");
               }
             }
           '

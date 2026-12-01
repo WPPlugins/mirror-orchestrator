@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WPPlugins Organization Insights</title>
+    <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --border: #334155;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #0284c7;
+        --border: #e2e8f0;
+      }
+    }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 2rem;
+      max-width: 1100px;
+      margin-inline: auto;
+    }
+    h1 {
+      margin-top: 0;
+    }
+    .meta {
+      color: var(--muted);
+      margin-bottom: 1.5rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 1rem;
+      margin-bottom: 2rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+    }
+    .label {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .value {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin-top: 0.25rem;
+    }
+    input {
+      width: 100%;
+      max-width: 340px;
+      padding: 0.5rem 0.75rem;
+      margin-bottom: 1rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    th,
+    td {
+      text-align: left;
+      padding: 0.65rem 0.85rem;
+      border-bottom: 1px solid var(--border);
+    }
+    th.num,
+    td.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    </style>
+  </head>
+  <body>
+    <h1>WPPlugins Organization Insights</h1>
+    <p class="meta" id="meta">Loading summary...</p>
+    <div class="grid" id="cards"></div>
+    <input type="search" id="filter" placeholder="Filter plugins by slug..." />
+    <table>
+      <thead>
+        <tr>
+          <th>Plugin</th>
+          <th>Branch</th>
+          <th class="num">14d Views</th>
+          <th class="num">14d Clones</th>
+          <th class="num">Stars</th>
+          <th class="num">Forks</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <script>
+    async function load() {
+      const [summary, repos] = await Promise.all([
+        fetch("./data/summary.json").then((r) => r.json()),
+        fetch("./data/repos.json").then((r) => r.json()),
+      ]);
+      document.getElementById("meta").textContent =
+        `Organization: ${summary.org} | Updated: ${summary.generated_at} | Traffic covered: ${summary.traffic_repos_covered}/${summary.total_repos}`;
+
+      const cards = [
+        ["Total Repos", summary.total_repos],
+        ["Main Branch", summary.main_branch_repos],
+        ["Master Branch", summary.master_branch_repos],
+        ["Total Stars", summary.total_stars],
+        ["14d Views", summary.views_14d_total],
+        ["14d Clones", summary.clones_14d_total],
+      ];
+      document.getElementById("cards").innerHTML = cards
+        .map(([label, val]) =>
+          `<div class="card"><div class="label">${label}</div><div class="value">${
+            Number(val).toLocaleString()
+          }</div></div>`
+        )
+        .join("");
+
+      const tbody = document.getElementById("rows");
+      const sorted = [...repos].sort((a, b) =>
+        (b.views_14d - a.views_14d) || (b.stars - a.stars)
+      );
+
+      function render(q) {
+        const term = q.trim().toLowerCase();
+        const list = term ? sorted.filter((r) => r.name.includes(term)) : sorted;
+        tbody.innerHTML = list.slice(0, 200).map((r) => `
+          <tr>
+            <td><a href="https://github.com/${summary.org}/${r.name}">${r.name}</a></td>
+            <td>${r.default_branch}</td>
+            <td class="num">${r.views_14d.toLocaleString()}</td>
+            <td class="num">${r.clones_14d.toLocaleString()}</td>
+            <td class="num">${r.stars.toLocaleString()}</td>
+            <td class="num">${r.forks.toLocaleString()}</td>
+          </tr>
+        `).join("");
+      }
+
+      render("");
+      document.getElementById("filter").addEventListener("input", (e) => {
+        render(e.target.value);
+      });
+    }
+    load().catch((err) => {
+      document.getElementById("meta").textContent = `Failed to load data: ${err}`;
+    });
+    </script>
+  </body>
+</html>

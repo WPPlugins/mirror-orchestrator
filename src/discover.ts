@@ -11,9 +11,9 @@ import {
 } from "./utils.ts";
 import { fetchTracUpdatesSince, queryWpPlugins } from "./wp-api.ts";
 
-const DEFAULT_BACKFILL_LIMIT = 25;
-const DEFAULT_MAX_SLUGS = 50; // Caps per-run fan-out to stay well under GitHub's 500/hr repo creation limit.
-const DEFAULT_SHARDS = 6;
+const DEFAULT_BACKFILL_LIMIT = 100;
+const DEFAULT_MAX_SLUGS = 200; // Caps per-run fan-out to stay well under GitHub's 500/hr repo creation limit.
+const DEFAULT_SHARDS = 8;
 
 async function writeGithubOutputs(manifest: DiscoverManifest): Promise<void> {
   const outputPath = Deno.env.get("GITHUB_OUTPUT");
@@ -44,11 +44,13 @@ async function main(): Promise<void> {
   });
 
   const dryRun = Boolean(args["dry-run"]);
-  const backfillLimit = Math.max(
-    0,
-    Number.parseInt(String(args["backfill-limit"]), 10) ||
-      DEFAULT_BACKFILL_LIMIT,
+  const parsedBackfillLimit = Number.parseInt(
+    String(args["backfill-limit"]),
+    10,
   );
+  const backfillLimit = Number.isNaN(parsedBackfillLimit)
+    ? DEFAULT_BACKFILL_LIMIT
+    : Math.max(0, parsedBackfillLimit);
   const parsedMaxSlugs = Number.parseInt(String(args["max-slugs"]), 10);
   const maxSlugs = Number.isNaN(parsedMaxSlugs)
     ? DEFAULT_MAX_SLUGS
@@ -115,7 +117,7 @@ async function main(): Promise<void> {
     tracResult.slugs,
     wpApiSlugs,
     backfillSlice,
-  ]);
+  ], { preserveOrder: true });
   const cappedSlugs = maxSlugs > 0
     ? combinedSlugs.slice(0, maxSlugs)
     : combinedSlugs;

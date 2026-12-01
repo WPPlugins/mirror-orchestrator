@@ -18,6 +18,12 @@ export interface GitHubRepo {
   default_branch: string;
   clone_url: string;
   topics?: string[];
+  archived?: boolean;
+  size?: number;
+  stargazers_count?: number;
+  forks_count?: number;
+  open_issues_count?: number;
+  pushed_at?: string | null;
 }
 
 export interface CreateRepoOptions {
@@ -30,6 +36,18 @@ export interface CreateRepoOptions {
 export interface UpdateRepoOptions {
   description?: string;
   homepage?: string;
+  default_branch?: string;
+}
+
+export interface GitHubBranch {
+  name: string;
+  protected?: boolean;
+}
+
+export interface RateLimitStatus {
+  limit: number | null;
+  remaining: number | null;
+  reset: number | null;
 }
 
 const GITHUB_API_BASE = "https://api.github.com";
@@ -182,6 +200,11 @@ export class GitHubAppClient {
 
   private cachedToken: string | null = null;
   private tokenExpiresAtMs = 0;
+  private rateLimit: RateLimitStatus = {
+    limit: null,
+    remaining: null,
+    reset: null,
+  };
 
   constructor(config: GitHubAppConfig) {
     this.appId = config.appId;
@@ -265,9 +288,20 @@ export class GitHubAppClient {
         return null as T;
       }
 
+      const limitHeader = response.headers.get("X-RateLimit-Limit");
       const remainingHeader = response.headers.get("X-RateLimit-Remaining");
       const resetHeader = response.headers.get("X-RateLimit-Reset");
       const retryAfterHeader = response.headers.get("Retry-After");
+
+      if (limitHeader || remainingHeader || resetHeader) {
+        this.rateLimit = {
+          limit: limitHeader ? Number(limitHeader) : this.rateLimit.limit,
+          remaining: remainingHeader
+            ? Number(remainingHeader)
+            : this.rateLimit.remaining,
+          reset: resetHeader ? Number(resetHeader) : this.rateLimit.reset,
+        };
+      }
 
       if (
         response.status === 403 ||
@@ -330,12 +364,98 @@ export class GitHubAppClient {
     return await this.rawRequest<T>(method, path, token, body, allowNotFound);
   }
 
+  getRateLimitStatus(): RateLimitStatus {
+    return { ...this.rateLimit };
+  }
+
   async getRepo(repoName: string): Promise<GitHubRepo | null> {
     return await this.request<GitHubRepo | null>(
       "GET",
       `/repos/${encodeURIComponent(this.targetOrg)}/${
         encodeURIComponent(repoName)
       }`,
+      undefined,
+      true,
+    );
+  }
+
+  async listOrgRepos(
+    options: { perPage?: number; maxPages?: number } = {},
+  ): Promise<GitHubRepo[]> {
+    const perPage = Math.min(100, Math.max(1, options.perPage ?? 100));
+    const maxPages = options.maxPages ?? 500;
+    const repos: GitHubRepo[] = [];
+
+    for (let page = 1; page <= maxPages; page++) {
+      const batch = await this.request<GitHubRepo[]>(
+        "GET",
+        `/orgs/${
+          encodeURIComponent(this.targetOrg)
+        }/repos?type=all&per_page=${perPage}&page=${page}`,
+      );
+      repos.push(...batch);
+      if (batch.length < perPage) {
+        break;
+      }
+    }
+
+    return repos;
+  }
+
+  async listBranches(repoName: string): Promise<GitHubBranch[]> {
+    const branches = await this.request<GitHubBranch[] | null>(
+      "GET",
+      `/repos/${encodeURIComponent(this.targetOrg)}/${
+        encodeURIComponent(repoName)
+      }/branches?per_page=100`,
+      undefined,
+      true,
+    );
+    return branches ?? [];
+  }
+
+  async getBranch(
+    repoName: string,
+    branch: string,
+  ): Promise<GitHubBranch | null> {
+    return await this.request<GitHubBranch | null>(
+      "GET",
+      `/repos/${encodeURIComponent(this.targetOrg)}/${
+        encodeURIComponent(repoName)
+      }/branches/${encodeURIComponent(branch)}`,
+      undefined,
+      true,
+    );
+  }
+
+  async renameBranch(
+    repoName: string,
+    branch: string,
+    newName: string,
+  ): Promise<void> {
+    if (this.dryRun) {
+      throw new Error("renameBranch must not be called in dry-run mode.");
+    }
+
+    await this.request<GitHubBranch>(
+      "POST",
+      `/repos/${encodeURIComponent(this.targetOrg)}/${
+        encodeURIComponent(repoName)
+      }/branches/${encodeURIComponent(branch)}/rename`,
+      { new_name: newName },
+    );
+  }
+
+  async deleteRef(repoName: string, ref: string): Promise<void> {
+    if (this.dryRun) {
+      throw new Error("deleteRef must not be called in dry-run mode.");
+    }
+
+    await this.request<void>(
+      "DELETE",
+      `/repos/${encodeURIComponent(this.targetOrg)}/${
+        encodeURIComponent(repoName)
+      }/git/refs/${ref}`,
       undefined,
       true,
     );
@@ -373,15 +493,23 @@ export class GitHubAppClient {
       throw new Error("updateRepoMetadata must not be called in dry-run mode.");
     }
 
+    const payload: Record<string, string> = {};
+    if (options.description !== undefined) {
+      payload.description = options.description;
+    }
+    if (options.homepage !== undefined) {
+      payload.homepage = options.homepage;
+    }
+    if (options.default_branch !== undefined) {
+      payload.default_branch = options.default_branch;
+    }
+
     return await this.request<GitHubRepo>(
       "PATCH",
       `/repos/${encodeURIComponent(this.targetOrg)}/${
         encodeURIComponent(repoName)
       }`,
-      {
-        description: options.description,
-        homepage: options.homepage,
-      },
+      payload,
     );
   }
 
@@ -397,6 +525,110 @@ export class GitHubAppClient {
       }/topics`,
       { names: topics },
     );
+  }
+
+  /**
+   * Synchronize `description`, `homepage`, and the `wordpress-plugin` topic on an
+   * already-fetched repository. Returns `{ repo, updated }`.
+   */
+  async syncExistingRepoMetadata(
+    existing: GitHubRepo,
+    metadata: { description?: string; homepage?: string },
+  ): Promise<{ repo: GitHubRepo; updated: boolean }> {
+    const needsMetaUpdate = Boolean(
+      metadata.description && existing.description !== metadata.description,
+    ) ||
+      Boolean(metadata.homepage && existing.homepage !== metadata.homepage);
+
+    let updated = existing;
+    let changed = false;
+
+    if (needsMetaUpdate) {
+      updated = await this.updateRepoMetadata(existing.name, {
+        description: metadata.description,
+        homepage: metadata.homepage,
+      });
+      changed = true;
+    }
+
+    if (!existing.topics?.includes("wordpress-plugin")) {
+      const mergedTopics = Array.from(
+        new Set([...(existing.topics ?? []), "wordpress-plugin"]),
+      );
+      await this.setRepoTopics(existing.name, mergedTopics);
+      changed = true;
+    }
+
+    return { repo: updated, updated: changed };
+  }
+
+  /**
+   * Migrate a repository from `master` to `main` via GitHub APIs:
+   * - If only `master` exists, rename `master` -> `main` atomically.
+   * - If `main` exists, ensure `default_branch` is `"main"` and delete `master`.
+   */
+  async migrateMasterToMain(
+    repoName: string,
+    currentDefaultBranch?: string,
+  ): Promise<{
+    action: "renamed" | "cleaned" | "empty" | "none";
+    defaultBranch: string;
+    deletedMaster: boolean;
+  }> {
+    if (currentDefaultBranch === "main") {
+      const masterBranch = await this.getBranch(repoName, "master");
+      if (!masterBranch) {
+        return { action: "none", defaultBranch: "main", deletedMaster: false };
+      }
+
+      const mainBranch = await this.getBranch(repoName, "main");
+      if (mainBranch) {
+        await this.deleteRef(repoName, "heads/master");
+        return {
+          action: "cleaned",
+          defaultBranch: "main",
+          deletedMaster: true,
+        };
+      }
+
+      await this.renameBranch(repoName, "master", "main");
+      return { action: "renamed", defaultBranch: "main", deletedMaster: true };
+    }
+
+    const [mainBranch, masterBranch] = await Promise.all([
+      this.getBranch(repoName, "main"),
+      this.getBranch(repoName, "master"),
+    ]);
+
+    if (!mainBranch && masterBranch) {
+      await this.renameBranch(repoName, "master", "main");
+      return {
+        action: "renamed",
+        defaultBranch: "main",
+        deletedMaster: true,
+      };
+    }
+
+    if (mainBranch) {
+      await this.updateRepoMetadata(repoName, { default_branch: "main" });
+      let deletedMaster = false;
+      if (masterBranch) {
+        await this.deleteRef(repoName, "heads/master");
+        deletedMaster = true;
+      }
+
+      return {
+        action: "cleaned",
+        defaultBranch: "main",
+        deletedMaster,
+      };
+    }
+
+    return {
+      action: "empty",
+      defaultBranch: currentDefaultBranch ?? "main",
+      deletedMaster: false,
+    };
   }
 
   /**
@@ -418,25 +650,7 @@ export class GitHubAppClient {
       return { repo: createdRepo, created: true };
     }
 
-    const needsMetaUpdate =
-      (metadata.description && existing.description !== metadata.description) ||
-      (metadata.homepage && existing.homepage !== metadata.homepage);
-
-    let updated = existing;
-    if (needsMetaUpdate) {
-      updated = await this.updateRepoMetadata(slug, {
-        description: metadata.description,
-        homepage: metadata.homepage,
-      });
-    }
-
-    if (!existing.topics?.includes("wordpress-plugin")) {
-      const mergedTopics = Array.from(
-        new Set([...(existing.topics ?? []), "wordpress-plugin"]),
-      );
-      await this.setRepoTopics(slug, mergedTopics);
-    }
-
-    return { repo: updated, created: false };
+    const synced = await this.syncExistingRepoMetadata(existing, metadata);
+    return { repo: synced.repo, created: false };
   }
 }

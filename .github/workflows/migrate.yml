@@ -1,0 +1,73 @@
+name: Migrate Legacy Repos to Main
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview migrations without mutating GitHub"
+        required: false
+        default: true
+        type: boolean
+      only_master_default:
+        description: "Only inspect repos whose default_branch is not main"
+        required: false
+        default: false
+        type: boolean
+      limit:
+        description: "Max repos to process in this run (0 = unlimited)"
+        required: false
+        default: "0"
+        type: string
+      offset:
+        description: "Sorted repo offset to resume from"
+        required: false
+        default: "0"
+        type: string
+      slugs:
+        description: "Comma-separated repo names to migrate (optional)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: wpplugins-migrate
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout orchestrator
+        uses: actions/checkout@v7
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Cache Deno dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/deno
+          key: deno-${{ runner.os }}-${{ hashFiles('deno.lock') }}
+
+      - name: Migrate repos to main and refresh metadata
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+          TARGET_ORG: ${{ secrets.TARGET_ORG || 'WPPlugins' }}
+        run: |
+          ARGS="--limit ${{ github.event.inputs.limit || '0' }} --offset ${{ github.event.inputs.offset || '0' }}"
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "${{ github.event.inputs.only_master_default }}" = "true" ]; then
+            ARGS="$ARGS --only-master-default"
+          fi
+          if [ -n "${{ github.event.inputs.slugs }}" ]; then
+            ARGS="$ARGS --slugs ${{ github.event.inputs.slugs }}"
+          fi
+          deno task migrate $ARGS

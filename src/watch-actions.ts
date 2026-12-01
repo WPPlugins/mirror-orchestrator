@@ -90,8 +90,8 @@ async function main(): Promise<void> {
     default: {
       "dry-run": false,
       once: false,
-      interval: "5",
-      "max-age": "20",
+      interval: "15",
+      "max-age": "135",
       repo: "WPPlugins/mirror-orchestrator",
       workflow: "mirror.yml",
     },
@@ -99,11 +99,11 @@ async function main(): Promise<void> {
 
   const intervalMinutes = Math.max(
     1,
-    Number.parseInt(String(args.interval), 10) || 5,
+    Number.parseInt(String(args.interval), 10) || 15,
   );
   const maxAgeMinutes = Math.max(
     1,
-    Number.parseInt(String(args["max-age"]), 10) || 20,
+    Number.parseInt(String(args["max-age"]), 10) || 135,
   );
   const repo = String(args.repo);
   const workflow = String(args.workflow);

@@ -13,7 +13,7 @@ import {
 import { fetchPluginInfo, formatRepoDescription } from "./wp-api.ts";
 
 const SVN_BASE = "https://plugins.svn.wordpress.org";
-const DEFAULT_MAX_TAGS = 25; // Caps tags exported per run for large histories; pass --max-tags 0 for unlimited.
+const DEFAULT_MAX_TAGS = 50; // Caps tags exported per run for large histories; pass --max-tags 0 for unlimited.
 
 interface SvnMetadata {
   revision: string;
@@ -166,11 +166,13 @@ export async function syncPlugin(
     `[sync] Starting ${normalizedSlug} -> ${targetOrg}/${normalizedSlug} (dryRun=${dryRun})`,
   );
 
+  let gh: GitHubAppClient | null = null;
   let ghToken = "";
   let repoCreated = false;
+  let repoDefaultBranch = "main";
 
   if (!dryRun) {
-    const gh = GitHubAppClient.fromEnv(false);
+    gh = GitHubAppClient.fromEnv(false);
     if (!gh) {
       throw new Error(
         "APP_ID and APP_PRIVATE_KEY environment variables are required unless --dry-run is set.",
@@ -181,6 +183,21 @@ export async function syncPlugin(
       homepage,
     });
     repoCreated = ensured.created;
+    repoDefaultBranch = ensured.repo.default_branch;
+
+    if (!repoCreated) {
+      const migrated = await gh.migrateMasterToMain(
+        normalizedSlug,
+        repoDefaultBranch,
+      );
+      repoDefaultBranch = migrated.defaultBranch;
+      if (migrated.action === "renamed" || migrated.action === "cleaned") {
+        console.log(
+          `[sync] ${normalizedSlug}: migrated master -> main (${migrated.action}).`,
+        );
+      }
+    }
+
     ghToken = await gh.getInstallationToken();
   }
 
@@ -391,6 +408,9 @@ export async function syncPlugin(
       await runCmd("git", ["push", authRemote, "main", "--tags"], {
         cwd: repoDir,
       });
+      if (gh && repoDefaultBranch !== "main") {
+        await gh.updateRepoMetadata(normalizedSlug, { default_branch: "main" });
+      }
     }
 
     await clearError(normalizedSlug);

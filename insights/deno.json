@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "strict": true
+  },
+  "tasks": {
+    "collect": "deno run --allow-net --allow-read --allow-write --allow-env src/collect.ts",
+    "check": "deno check src/**/*.ts"
+  }
+}

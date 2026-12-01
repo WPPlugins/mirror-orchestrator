@@ -7,13 +7,13 @@ async function main(): Promise<void> {
     string: ["slugs-json", "max-tags"],
     default: {
       "dry-run": false,
-      "max-tags": "25",
+      "max-tags": "50",
     },
   });
 
   const dryRun = Boolean(args["dry-run"]);
   const parsedMaxTags = Number.parseInt(String(args["max-tags"]), 10);
-  const maxTags = Number.isNaN(parsedMaxTags) ? 25 : Math.max(0, parsedMaxTags);
+  const maxTags = Number.isNaN(parsedMaxTags) ? 50 : Math.max(0, parsedMaxTags);
 
   const rawJson = String(
     args["slugs-json"] ?? Deno.env.get("SHARD_SLUGS") ?? "[]",

@@ -1,0 +1,60 @@
+name: Collect Organization Insights
+
+on:
+  schedule:
+    # Run every 6 hours at off-peak minute :37 to roll through 14-day traffic windows smoothly.
+    - cron: "37 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      max_traffic_repos:
+        description: "Max repos to query for traffic endpoints per run"
+        required: false
+        default: "500"
+        type: string
+      refresh_days:
+        description: "Skip repos whose traffic was synced within this many days"
+        required: false
+        default: "7"
+        type: string
+
+concurrency:
+  group: wpplugins-insights
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout insights repo
+        uses: actions/checkout@v7
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Collect org metrics and rolling traffic snapshots
+        env:
+          INSIGHTS_APP_ID: ${{ secrets.INSIGHTS_APP_ID }}
+          INSIGHTS_APP_PRIVATE_KEY: ${{ secrets.INSIGHTS_APP_PRIVATE_KEY }}
+          INSIGHTS_TOKEN: ${{ secrets.INSIGHTS_TOKEN }}
+          TARGET_ORG: ${{ secrets.TARGET_ORG || 'WPPlugins' }}
+        run: |
+          deno task collect \
+            --max-traffic-repos "${{ github.event.inputs.max_traffic_repos || '500' }}" \
+            --refresh-days "${{ github.event.inputs.refresh_days || '7' }}"
+
+      - name: Commit updated insights
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/ REPORT.md
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(insights): update org metrics snapshot [skip ci]"
+            git push
+          else
+            echo "No insights changes to commit."
+          fi
